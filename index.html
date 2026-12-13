@@ -34,6 +34,9 @@ input:focus{border-color:var(--focus)}
 .go{width:100%;border:0;border-radius:14px;padding:18px;font-size:22px;font-weight:700;background:var(--go);color:#fff;cursor:pointer;margin-top:6px}
 .go:focus-visible,.round:focus-visible,.plain:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
 .err{background:#3a1d22;color:#ffd7da;border-radius:12px;padding:12px 14px;margin:0 0 16px}
+.log{margin:18px 0 0;background:var(--panel);border-radius:12px;padding:10px 14px;color:var(--mute)}
+.log summary{cursor:pointer;font-weight:600;color:var(--ink)}
+.log pre{white-space:pre-wrap;word-break:break-word;font:12px/1.45 ui-monospace,Menlo,monospace;margin:8px 0 0}
 .steps{margin:30px 0 0;padding:18px 18px 4px;border-radius:14px;background:var(--panel)}
 .steps b{display:block;margin-bottom:8px}
 .steps ol{margin:0;padding-left:20px;color:var(--mute)}
@@ -64,6 +67,7 @@ input:focus{border-color:var(--focus)}
       </div>
       <button class="go" id="btnCall" type="submit">Call</button>
     </form>
+    <details id="logBox" class="log hidden"><summary>Last call details</summary><pre id="logText"></pre></details>
     <div class="steps">
       <b>First time?</b>
       <ol>
@@ -164,6 +168,14 @@ a=extmap-allow-mixed`)!==-1){const s=i.sdp.split(`
   let micOn = true, camOn = true, facing = 'user', clock = null, started = 0, wake = null;
   let timers = [];
 
+  let plog = [], t0 = 0;
+  const pl = msg => { plog.push((t0 ? ((Date.now() - t0) / 1000).toFixed(1) + 's ' : '') + msg); if (plog.length > 50) plog.shift(); console.log('[call] ' + msg); };
+  const errType = e => e ? (e.type || e.name || 'error') + (e.message ? ' ' + String(e.message).slice(0, 80) : '') : 'error';
+  const iceLog = (pc, tag) => {
+    if (!pc) return;
+    pc.addEventListener('iceconnectionstatechange', () => pl(tag + ' ice ' + pc.iceConnectionState));
+    pc.addEventListener('connectionstatechange', () => pl(tag + ' conn ' + pc.connectionState));
+  };
   const store = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) {} return null; };
   const later = (fn, ms) => { const t = setTimeout(fn, ms); timers.push(t); return t; };
   const clearAll = () => { timers.forEach(clearTimeout); timers = []; clearInterval(clock); };
@@ -240,6 +252,8 @@ a=extmap-allow-mixed`)!==-1){const s=i.sdp.split(`
       return;
     }
     $('btnCall').disabled = false;
+    plog = []; t0 = Date.now();
+    pl('calling ' + n + ' (my cam ' + local.getVideoTracks().length + ', mic ' + local.getAudioTracks().length + ')');
     tvId = ID_PREFIX + n;
     micOn = true; camOn = true;
     paintButtons();
@@ -258,16 +272,25 @@ a=extmap-allow-mixed`)!==-1){const s=i.sdp.split(`
     const p = peer;
     p.on('open', () => {
       if (p !== peer) return;
+      pl('call server ok');
       conn = p.connect(tvId, { metadata: { name }, serialization: 'json', reliable: true });
       const c = conn;
-      c.on('open', () => { if (c === conn) note('Calling the TV…', 'Waiting for the TV to ring', true); });
+      iceLog(c.peerConnection, 'link');
+      c.on('open', () => { if (c === conn) { pl('link open'); note('Calling the TV…', 'Waiting for the TV to ring', true); } });
       c.on('data', d => onData(c, d, name));
-      c.on('close', () => { if (c === conn && phase !== 'idle') finish(phase === 'call' ? 'Call ended' : 'The TV did not answer'); });
+      c.on('error', e => { if (c === conn) pl('link error ' + errType(e)); });
+      c.on('close', () => {
+        if (c !== conn || phase === 'idle') return;
+        pl('link closed (' + phase + ', video ' + (media ? 'up' : 'none') + ')');
+        if (media && (phase === 'call' || phase === 'connecting')) return; // the video has its own connection
+        finish(phase === 'call' ? 'Call ended' : 'The TV did not answer', false);
+      });
       later(() => { if (phase === 'dialing') finish("Couldn't reach the TV. Make sure the TV Call app is open on the TV."); }, 25000);
     });
     p.on('error', err => {
       if (p !== peer) return;
       const t = err && err.type;
+      pl('server error ' + errType(err));
       if (t === 'peer-unavailable') finish('The TV is not reachable. Check the number and make sure the TV Call app is open on the TV.');
       else if (t === 'network' || t === 'server-error' || t === 'socket-error' || t === 'socket-closed') {
         if (phase === 'call') return; // the video keeps going without the call server
@@ -279,6 +302,7 @@ a=extmap-allow-mixed`)!==-1){const s=i.sdp.split(`
 
   function onData(c, d, name) {
     if (c !== conn || !d || typeof d !== 'object') return;
+    if (d.t !== 'state') pl('got ' + d.t + (d.t === 'accept' || d.t === 'ringing' ? ' (TV cam ' + d.cam + ', mic ' + d.mic + ')' : ''));
     if (d.t === 'ringing') {
       phase = 'ringing';
       note('Ringing on the TV…', d.cam === false ? "The TV has no camera connected. They'll see and hear you, but you won't see them." : 'They answer with the remote', true);
@@ -288,23 +312,18 @@ a=extmap-allow-mixed`)!==-1){const s=i.sdp.split(`
       note('Connecting video…', '', false);
       media = peer.call(tvId, local, { metadata: { name } });
       const m = media;
+      pl('video call sent');
+      iceLog(m.peerConnection, 'video');
       m.on('stream', rs => {
         if (m !== media) return;
+        pl('video from TV: ' + rs.getVideoTracks().length + ' video, ' + rs.getAudioTracks().length + ' audio');
         const v = $('remote');
         if (v.srcObject !== rs) { v.srcObject = rs; v.play().catch(() => {}); }
-        if (phase !== 'call') {
-          phase = 'call';
-          note(d.cam === false ? 'No camera on the TV' : '', d.cam === false ? 'They can see and hear you.' : '', false);
-          $('self').classList.remove('big');
-          $('topbar').classList.remove('hidden');
-          started = Date.now();
-          clearInterval(clock);
-          clock = setInterval(tick, 1000);
-          sendState();
-        }
+        enterCall(d.cam === false ? 'No camera on the TV' : '', d.cam === false ? 'They can see and hear you.' : '');
       });
-      m.on('close', () => { if (m === media) finish('Call ended'); });
-      m.on('error', () => { if (m === media) finish('The call dropped'); });
+      m.tvInfo = d;
+      m.on('close', () => { if (m === media) { pl('video closed'); finish('Call ended'); } });
+      m.on('error', e => { if (m === media) { pl('video error ' + errType(e)); finish('The call dropped'); } });
       watchIce(m);
       later(() => { if (phase === 'connecting') finish("The video couldn't connect. Try again, or try on Wi-Fi."); }, 30000);
     } else if (d.t === 'decline') finish('The TV declined the call', false);
@@ -317,6 +336,18 @@ a=extmap-allow-mixed`)!==-1){const s=i.sdp.split(`
     }
   }
 
+  function enterCall(title, text) {
+    if (phase === 'call' || phase === 'idle') return;
+    phase = 'call';
+    note(title, text, false);
+    $('self').classList.remove('big');
+    $('topbar').classList.remove('hidden');
+    started = Date.now();
+    clearInterval(clock);
+    clock = setInterval(tick, 1000);
+    sendState();
+  }
+
   function watchIce(m) {
     const pc = m.peerConnection;
     if (!pc) return;
@@ -327,10 +358,16 @@ a=extmap-allow-mixed`)!==-1){const s=i.sdp.split(`
       if (s === 'disconnected') {
         note('Connection lost', 'Trying to reconnect…', false);
         clearTimeout(drop);
-        drop = later(() => { if (m === media) finish('The connection was lost', true); }, 15000);
+        drop = later(() => { if (m === media) finish('The connection was lost', true); }, 20000);
       } else if (s === 'connected' || s === 'completed') {
         clearTimeout(drop);
         if (phase === 'call') note('', '', false);
+        // a TV with no camera and no mic sends nothing, so no stream event: connected is enough
+        later(() => {
+          if (m !== media || phase !== 'connecting') return;
+          pl('connected without video from TV');
+          enterCall('No camera or mic on the TV', 'They can see and hear you.');
+        }, 3000);
       } else if (s === 'failed') finish('The connection was lost', true);
     });
   }
@@ -345,6 +382,9 @@ a=extmap-allow-mixed`)!==-1){const s=i.sdp.split(`
   function finish(msg, tell) {
     if (phase === 'idle') return;
     const was = phase;
+    pl('ended: ' + msg + (tell === false ? '' : ' (phone ended it)'));
+    $('logText').textContent = plog.join('\n');
+    $('logBox').classList.remove('hidden');
     phase = 'idle';
     clearAll();
     if (tell !== false) send({ t: was === 'call' || was === 'connecting' ? 'end' : 'cancel' });
@@ -404,8 +444,8 @@ a=extmap-allow-mixed`)!==-1){const s=i.sdp.split(`
       facing = facing === 'user' ? 'environment' : 'user';
     }
   });
-  $('btnEnd').addEventListener('click', () => finish('Call ended'));
-  window.addEventListener('pagehide', () => { if (phase !== 'idle') finish('Call ended'); });
+  $('btnEnd').addEventListener('click', () => { pl('End tapped'); finish('Call ended'); });
+  window.addEventListener('pagehide', () => { if (phase !== 'idle') { pl('page closed'); finish('Call ended'); } });
 
   window.__caller = { phase: () => phase };
 }
