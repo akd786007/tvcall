@@ -91,7 +91,7 @@ input:focus{border-color:var(--focus)}
         <li>Tap the share or menu button and choose <i>Add to Home screen</i> to keep this page one tap away.</li>
       </ol>
     </div>
-    <p class="ver">Page version 1.1.0</p>
+    <p class="ver">Page version 1.1.1</p>
   </div>
 </section>
 
@@ -294,7 +294,9 @@ a=extmap-allow-mixed`)!==-1){const s=i.sdp.split(`
     const t = err && err.type;
     pl('server error ' + errType(err));
     if (t === 'peer-unavailable') {
-      if (phase === 'dialing') finish('The TV is not reachable. Check the number and make sure the TV Call app is open on the TV.');
+      if (phase === 'dialing' && !(reachedTv && tryAgain('the TV is restarting'))) {
+        finish('The TV is not reachable. Check the number and make sure the TV Call app is open on the TV.');
+      }
       return true;
     }
     if (t === 'network' || t === 'server-error' || t === 'socket-error' || t === 'socket-closed') {
@@ -392,22 +394,47 @@ a=extmap-allow-mixed`)!==-1){const s=i.sdp.split(`
     if (phase !== 'dialing') return;
     if (!p) { finish('No connection to the call server. Check your internet and try again.'); return; }
     peer = p;
-    {
-      pl('call server ok');
-      conn = p.connect(tvId, { metadata: { name, from: myNum }, serialization: 'json', reliable: true });
-      const c = conn;
-      iceLog(c.peerConnection, 'link');
-      c.on('open', () => { if (c === conn) { pl('link open'); note('Calling the TV…', 'Waiting for the TV to ring', true); } });
-      c.on('data', d => onData(c, d, name));
-      c.on('error', e => { if (c === conn) pl('link error ' + errType(e)); });
-      c.on('close', () => {
-        if (c !== conn || phase === 'idle') return;
-        pl('link closed (' + phase + ', video ' + (media ? 'up' : 'none') + ')');
-        if (media && (phase === 'call' || phase === 'connecting')) return; // the video has its own connection
-        finish(phase === 'call' ? 'Call ended' : 'The TV did not answer', false);
-      });
-      later(() => { if (phase === 'dialing') finish("Couldn't reach the TV. Make sure the TV Call app is open on the TV."); }, 25000);
-    }
+    pl('call server ok');
+    dialAttempt = 0; reachedTv = false; dialName = name;
+    connectToTv();
+  }
+
+  // One try at reaching the TV. When the TV app restarts as it comes to the front
+  // (for example while YouTube was playing), the first try drops: the phone tries again by itself.
+  let dialAttempt = 0, reachedTv = false, dialName = '';
+  function connectToTv() {
+    dialAttempt++;
+    const attempt = dialAttempt;
+    pl('reaching the TV (try ' + attempt + ')');
+    conn = peer.connect(tvId, { metadata: { name: dialName, from: myNum }, serialization: 'json', reliable: true });
+    const c = conn;
+    iceLog(c.peerConnection, 'link');
+    c.on('open', () => { if (c === conn) { reachedTv = true; pl('link open'); note('Calling the TV…', 'Waiting for the TV to ring', true); } });
+    c.on('data', d => onData(c, d, dialName));
+    c.on('error', e => { if (c === conn) pl('link error ' + errType(e)); });
+    c.on('close', () => {
+      if (c !== conn || phase === 'idle') return;
+      pl('link closed (' + phase + ', video ' + (media ? 'up' : 'none') + ')');
+      if (media && (phase === 'call' || phase === 'connecting')) return; // the video has its own connection
+      if ((phase === 'dialing' || phase === 'ringing') && tryAgain('the TV link closed')) return;
+      finish(phase === 'call' ? 'Call ended' : 'The TV did not answer', false);
+    });
+    later(() => {
+      if (phase !== 'dialing' || conn !== c || dialAttempt !== attempt) return;
+      if (tryAgain('no reply from the TV')) return;
+      finish("Couldn't reach the TV. Make sure the TV Call app is open on the TV.");
+    }, 20000);
+  }
+  function tryAgain(why) {
+    if (dialAttempt >= 4 || !(phase === 'dialing' || phase === 'ringing')) return false;
+    pl('trying again: ' + why);
+    const old = conn;
+    conn = null;
+    try { if (old) old.close(); } catch (e) {}
+    phase = 'dialing';
+    note('Calling the TV again…', 'The TV Call app is getting ready', true);
+    later(() => { if (phase === 'dialing' && !conn) connectToTv(); }, 3500);
+    return true;
   }
 
   // ----- the TV is calling this phone -----
@@ -500,7 +527,8 @@ a=extmap-allow-mixed`)!==-1){const s=i.sdp.split(`
     if (d.t === 'ringing') {
       phase = 'ringing';
       note('Ringing on the TV…', d.cam === false ? "The TV has no camera connected. They'll see and hear you, but you won't see them." : 'They answer with the remote', true);
-      later(() => { if (phase === 'ringing') finish('No one answered'); }, 60000);
+      const a = dialAttempt;
+      later(() => { if (phase === 'ringing' && dialAttempt === a) finish('No one answered'); }, 60000);
     } else if (d.t === 'accept') {
       startMedia(d, name);
     } else if (d.t === 'cancel' && phase === 'incoming') finish('Missed call from ' + (inInfo ? inInfo.name : 'the TV'), false);
