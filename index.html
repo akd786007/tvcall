@@ -409,7 +409,17 @@ a=extmap-allow-mixed`)!==-1){const s=i.sdp.split(`
     navigator.serviceWorker.register('sw.js').then(r => { swReg = r; }, e => pl('service worker: ' + ((e && e.message) || e)));
     navigator.serviceWorker.addEventListener('message', ev => { if (ev.data && ev.data.t === 'answer') answerHint(); });
   }
-  function answerHint() { if (phase === 'idle') setTimeout(() => { if (phase === 'idle') setRecv('wait', 'Your TV is calling. Connecting…'); }, 0); }
+  // opened by tapping a call alert: answer the call as soon as it comes in
+  let autoAnswerUntil = 0;
+  function answerHint() {
+    autoAnswerUntil = Date.now() + 70000;
+    clearAlertNotes();
+    setTimeout(() => { if (phase === 'idle') setRecv('wait', 'Your TV is calling. Connecting…'); }, 0);
+  }
+  function clearAlertNotes() {
+    const reg = swReg ? Promise.resolve(swReg) : (navigator.serviceWorker && location.protocol === 'https:' ? navigator.serviceWorker.ready : Promise.resolve(null));
+    reg.then(r => r && r.getNotifications ? r.getNotifications() : []).then(ns => ns.forEach(n => { if (!n.data || n.data.kind !== 'missed') n.close(); })).catch(() => {});
+  }
   if (/[?&]answer=1/.test(location.search)) { answerHint(); try { history.replaceState(null, '', location.pathname); } catch (e) {} }
 
   function setRecv(kind, text) {
@@ -587,6 +597,13 @@ a=extmap-allow-mixed`)!==-1){const s=i.sdp.split(`
   function ringOff() { clearInterval(ringIv); ringIv = null; try { navigator.vibrate && navigator.vibrate(0); } catch (e) {} }
 
   function onIncoming(c) {
+    // the TV tries again while this phone wakes up: take the newest try instead of answering busy
+    if (phase === 'incoming' && conn && !conn.open && c.peer === tvId) {
+      const old = conn;
+      pl('newer try from the TV');
+      conn = null; phase = 'idle';
+      try { old.close(); } catch (e) {}
+    }
     if (phase !== 'idle') {
       c.on('open', () => { try { c.send({ t: 'busy' }); } catch (e) {} setTimeout(() => { try { c.close(); } catch (e) {} }, 800); });
       return;
@@ -612,6 +629,13 @@ a=extmap-allow-mixed`)!==-1){const s=i.sdp.split(`
       pl('link open, ringing');
       try { c.send({ t: 'ringing' }); } catch (e) {}
       $('ringName').textContent = inInfo.name;
+      clearAlertNotes();
+      if (Date.now() < autoAnswerUntil) { // the call alert was tapped: that was the answer
+        autoAnswerUntil = 0;
+        pl('answered from the call alert');
+        acceptIncoming();
+        return;
+      }
       view('ring');
       ringOn();
     };
