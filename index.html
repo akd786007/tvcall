@@ -4,6 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0f1720">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="TV Call">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
 <title>Call the TV</title>
 <style>
 :root{--bg:#0f1720;--panel:#18222d;--ink:#f3f6f9;--mute:#9db0c2;--go:#1fa855;--stop:#e0393e;--line:#2a3846;--focus:#ffd24a}
@@ -47,6 +52,10 @@ input:focus{border-color:var(--focus)}
 .rdot.ok{background:var(--go)}.rdot.bad{background:var(--stop)}
 .plain{margin-top:10px;background:none;border:2px solid var(--line);color:var(--ink);border-radius:10px;padding:8px 14px;cursor:pointer}
 .plain.on{border-color:var(--go);color:#bff0cf}
+.numrow{display:flex;gap:8px;margin-top:10px;align-items:stretch}
+.numrow input{flex:1;min-width:0;font-size:24px;letter-spacing:3px;font-variant-numeric:tabular-nums;font-weight:700;padding:10px 12px}
+.numrow .plain{margin-top:0}
+.numok{color:#bff0cf}.numbad{color:#ffd7da}
 .steps{margin:30px 0 0;padding:18px 18px 4px;border-radius:14px;background:var(--panel)}
 .steps b{display:block;margin-bottom:8px}
 .steps ol{margin:0;padding-left:20px;color:var(--mute)}
@@ -83,6 +92,17 @@ input:focus{border-color:var(--focus)}
       <div class="me-status"><span id="recvDot" class="rdot"></span><span id="recvText">Connecting…</span></div>
       <p class="small">The TV can call this phone while this page is open on the screen.</p>
       <button type="button" id="btnKeep" class="plain">Keep screen on</button>
+      <button type="button" id="btnMyNum" class="plain">Change my number</button>
+      <button type="button" id="btnAlerts" class="plain">Turn on call alerts</button>
+      <p class="small" id="alertsNote">Get a notification when the TV calls, even with this page closed.</p>
+      <form id="myNumForm" class="hidden" autocomplete="off">
+        <div class="numrow">
+          <input id="myNumIn" inputmode="numeric" maxlength="9" placeholder="8 digits" aria-label="Your new 8-digit number">
+          <button type="submit" class="plain">Save</button>
+          <button type="button" id="myNumCancel" class="plain">Cancel</button>
+        </div>
+        <p class="small" id="myNumNote">Any 8 digits, different from the TV numbers. The TV dials this number to call this phone.</p>
+      </form>
     </div>
     <div class="steps">
       <b>First time?</b>
@@ -226,7 +246,7 @@ a=extmap-allow-mixed`)!==-1){const s=i.sdp.split(`
   const numEl = $('num'), nameEl = $('name');
   const fmtNum = s => { s = s.replace(/\D/g, '').slice(0, 8); return s.length > 4 ? s.slice(0, 4) + ' ' + s.slice(4) : s; };
   numEl.addEventListener('input', () => { numEl.value = fmtNum(numEl.value); });
-  const fromHash = (location.hash || '').replace(/\D/g, '');
+  const fromHash = /me=/.test(decodeURIComponent(location.hash || '')) ? '' : (location.hash || '').replace(/\D/g, '');
   numEl.value = fmtNum(fromHash.length === 8 ? fromHash : (store('tvcall.tv') || ''));
   nameEl.value = store('tvcall.name') || '';
 
@@ -286,6 +306,112 @@ a=extmap-allow-mixed`)!==-1){const s=i.sdp.split(`
   let myNum = store('tvcall.me');
   if (!/^\d{8}$/.test(myNum || '')) { myNum = String(10000000 + Math.floor(Math.random() * 90000000)); store('tvcall.me', myNum); }
   $('myNum').textContent = fmtNum(myNum);
+  // choose my own number: the Change button, or a link ending in #me=12345678
+  function setMyNum(raw) {
+    const n = String(raw || '').replace(/\D/g, '');
+    if (n.length !== 8) return 'Enter exactly 8 digits.';
+    if (phase !== 'idle') return 'Finish the call first.';
+    if (n === myNum) return '';
+    myNum = n;
+    store('tvcall.me', myNum);
+    $('myNum').textContent = fmtNum(myNum);
+    pl('my number is now ' + myNum);
+    try { if (home) home.destroy(); } catch (e) {}
+    home = null;
+    if (typeof startHome === 'function') startHome();
+    if (savedSub()) setTimeout(() => registerAlerts(true), 4000); // the TVs learn the new number
+    return '';
+  }
+  let linkArgs = (location.hash || '') + '&' + (location.search || '');
+  try { linkArgs = decodeURIComponent(linkArgs.replace(/\+/g, ' ')); } catch (e) {}
+  const linkNum = (linkArgs.match(/(?:^#|[&?])me=(\d{4}[\s-]?\d{4})(?!\d)/) || [])[1];
+  let linkNote = '';
+  if (linkNum) {
+    const n = decodeURIComponent(linkNum).replace(/\D/g, '');
+    if (n.length === 8) { myNum = n; store('tvcall.me', myNum); $('myNum').textContent = fmtNum(myNum); linkNote = 'Your number is now ' + fmtNum(myNum) + '.'; }
+    try { history.replaceState(null, '', location.pathname); } catch (e) {}
+  }
+  // ----- call alerts: a notification wakes this phone when the TV calls and the page is closed -----
+  const PUSH_PUB = 'BFfKrUB1krORMBEs0Yx1wqMForpNcFM2Q1OquYvDzWqpXMt9HDfkpOeQ0U6BlAR9zh036ytTcA2qq6LGkTZ63Ts';
+  const isStandalone = () => !!(navigator.standalone || (window.matchMedia && matchMedia('(display-mode: standalone)').matches));
+  const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  let swReg = null;
+  function savedSub() { try { return JSON.parse(store('tvcall.pushsub') || 'null'); } catch (e) { return null; } }
+  function knownTvs() { try { const a = JSON.parse(store('tvcall.tvs') || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
+  function rememberTv(n) {
+    n = String(n || '').replace(/\D/g, '');
+    if (n.length !== 8) return;
+    const a = knownTvs().filter(x => x !== n); a.unshift(n);
+    store('tvcall.tvs', JSON.stringify(a.slice(0, 5)));
+  }
+  function alertsNote(text, cls) { $('alertsNote').className = 'small' + (cls ? ' ' + cls : ''); $('alertsNote').textContent = text; }
+  const HOME_HINT = 'To get calls when this page is closed: in Safari tap Share, then Add to Home Screen. Open TV Call from your Home Screen and turn on call alerts there.';
+  function refreshAlerts() {
+    const perm = window.Notification ? Notification.permission : 'unsupported';
+    if (savedSub() && perm === 'granted') {
+      $('btnAlerts').textContent = 'Send alerts setup to the TV again';
+      alertsNote('Call alerts are on. The TV can ring this phone even when this page is closed.', 'numok');
+      return;
+    }
+    $('btnAlerts').textContent = 'Turn on call alerts';
+    if (isIOS && !isStandalone()) alertsNote(HOME_HINT);
+    else if (!('serviceWorker' in navigator) || !('PushManager' in window) || !window.Notification) alertsNote('This browser cannot show call alerts. Keep this page open to get calls.');
+    else if (perm === 'denied') alertsNote('Notifications are blocked for TV Call. Allow them in Settings, then try again.', 'numbad');
+    else alertsNote('Get a notification when the TV calls, even with this page closed.');
+  }
+  function b64uBytes(v) {
+    v = v.replace(/-/g, '+').replace(/_/g, '/'); while (v.length % 4) v += '=';
+    const b = atob(v), u = new Uint8Array(b.length);
+    for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i);
+    return u;
+  }
+  async function enableAlerts() {
+    if (isIOS && !isStandalone()) { alertsNote(HOME_HINT, 'numbad'); return; }
+    if (!('serviceWorker' in navigator) || !('PushManager' in window) || !window.Notification) { refreshAlerts(); return; }
+    let perm = Notification.permission;
+    if (perm !== 'granted') { alertsNote('Asking for permission…'); perm = await Notification.requestPermission(); }
+    if (perm !== 'granted') { refreshAlerts(); if (perm !== 'denied') alertsNote('Allow notifications to get call alerts.', 'numbad'); return; }
+    alertsNote('Turning on call alerts…');
+    try {
+      const reg = swReg || await navigator.serviceWorker.ready;
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uBytes(PUSH_PUB) });
+      store('tvcall.pushsub', JSON.stringify(sub.toJSON ? sub.toJSON() : sub));
+      pl('call alerts on');
+    } catch (e) { alertsNote('Could not turn on call alerts (' + ((e && e.message) || e) + ').', 'numbad'); return; }
+    refreshAlerts();
+    registerAlerts(false);
+  }
+  // tell each TV where to send alerts for this phone's number (the TV keeps it with the number)
+  async function registerAlerts(quiet) {
+    const sub = savedSub();
+    if (!sub || phase !== 'idle') return;
+    const tvs = knownTvs(), typed = numEl.value.replace(/\D/g, '');
+    if (typed.length === 8 && tvs.indexOf(typed) < 0) tvs.unshift(typed);
+    if (!tvs.length) { if (!quiet) alertsNote('Call alerts are on. Enter your TV number above and tap this button again, or call the TV once.', 'numok'); return; }
+    if (!quiet) alertsNote('Telling the TV about this phone…');
+    const p = await callPeer();
+    if (!p) { if (!quiet) alertsNote('Call alerts are on, but the TV was not reachable. Calling the TV once also sets it up.', 'numbad'); return; }
+    const done = [];
+    await Promise.all(tvs.map(tv => new Promise(res => {
+      let over = false, c = null;
+      const end = ok => { if (over) return; over = true; if (ok) { done.push(tv); rememberTv(tv); } try { if (c) c.close(); } catch (e) {} res(); };
+      try { c = p.connect(ID_PREFIX + tv, { metadata: { reg: 1, from: myNum, name: myName(), push: sub }, serialization: 'json', reliable: true }); }
+      catch (e) { end(false); return; }
+      c.on('data', d => { if (d && d.t === 'registered') end(!!d.ok); });
+      c.on('error', () => end(false));
+      setTimeout(() => end(false), 12000);
+    })));
+    pl('call alerts sent to ' + (done.length ? done.join(', ') : 'no TV'));
+    if (!quiet) alertsNote(done.length ? 'Call alerts are on. The TV can ring this phone even when this page is closed.' : 'Call alerts are on, but the TV was not reachable. Calling the TV once also sets it up.', done.length ? 'numok' : 'numbad');
+  }
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    navigator.serviceWorker.register('sw.js').then(r => { swReg = r; }, e => pl('service worker: ' + ((e && e.message) || e)));
+    navigator.serviceWorker.addEventListener('message', ev => { if (ev.data && ev.data.t === 'answer') answerHint(); });
+  }
+  function answerHint() { if (phase === 'idle') setTimeout(() => { if (phase === 'idle') setRecv('wait', 'Your TV is calling. Connecting…'); }, 0); }
+  if (/[?&]answer=1/.test(location.search)) { answerHint(); try { history.replaceState(null, '', location.pathname); } catch (e) {} }
+
   function setRecv(kind, text) {
     $('recvDot').className = 'rdot ' + (kind === 'ok' ? 'ok' : kind === 'bad' ? 'bad' : '');
     $('recvText').textContent = text;
@@ -406,7 +532,8 @@ a=extmap-allow-mixed`)!==-1){const s=i.sdp.split(`
     dialAttempt++;
     const attempt = dialAttempt;
     pl('reaching the TV (try ' + attempt + ')');
-    conn = peer.connect(tvId, { metadata: { name: dialName, from: myNum }, serialization: 'json', reliable: true });
+    rememberTv(tvId.slice(ID_PREFIX.length));
+    conn = peer.connect(tvId, { metadata: { name: dialName, from: myNum, push: savedSub() || undefined }, serialization: 'json', reliable: true });
     const c = conn;
     iceLog(c.peerConnection, 'link');
     c.on('open', () => { if (c === conn) { reachedTv = true; pl('link open'); note('Calling the TV…', 'Waiting for the TV to ring', true); } });
@@ -467,6 +594,7 @@ a=extmap-allow-mixed`)!==-1){const s=i.sdp.split(`
     const md = c.metadata || {};
     inInfo = { name: String(md.name || 'Family TV').slice(0, 40), cam: md.cam, mic: md.mic };
     phase = 'incoming'; conn = c; peer = home; tvId = c.peer;
+    rememberTv(String(c.peer).slice(ID_PREFIX.length));
     plog = []; t0 = Date.now();
     pl('call from ' + inInfo.name + ' (TV cam ' + md.cam + ', mic ' + md.mic + ')');
     showError('');
@@ -512,6 +640,31 @@ a=extmap-allow-mixed`)!==-1){const s=i.sdp.split(`
   }
   $('btnAccept').addEventListener('click', acceptIncoming);
   $('btnDecline').addEventListener('click', declineIncoming);
+  $('btnAlerts').addEventListener('click', () => {
+    if (savedSub() && window.Notification && Notification.permission === 'granted') registerAlerts(false); else enableAlerts();
+  });
+  refreshAlerts();
+  $('btnMyNum').addEventListener('click', () => {
+    $('myNumForm').classList.remove('hidden');
+    $('btnMyNum').classList.add('hidden');
+    $('myNumIn').value = fmtNum(myNum);
+    $('myNumNote').className = 'small';
+    $('myNumNote').textContent = 'Any 8 digits, different from the TV numbers. The TV dials this number to call this phone.';
+    $('myNumIn').focus(); $('myNumIn').select();
+  });
+  $('myNumCancel').addEventListener('click', () => { $('myNumForm').classList.add('hidden'); $('btnMyNum').classList.remove('hidden'); });
+  $('myNumIn').addEventListener('input', () => {
+    const d = $('myNumIn').value.replace(/\D/g, '').slice(0, 8);
+    $('myNumIn').value = d.length > 4 ? d.slice(0, 4) + ' ' + d.slice(4) : d;
+  });
+  $('myNumForm').addEventListener('submit', ev => {
+    ev.preventDefault();
+    const err = setMyNum($('myNumIn').value);
+    if (err) { $('myNumNote').className = 'small numbad'; $('myNumNote').textContent = err; return; }
+    $('myNumForm').classList.add('hidden'); $('btnMyNum').classList.remove('hidden');
+    setRecv('wait', 'Number saved: ' + fmtNum(myNum) + '. Connecting…');
+  });
+  if (linkNote) setTimeout(() => setRecv('wait', linkNote + ' Connecting…'), 0);
   $('btnKeep').addEventListener('click', async () => {
     const b = $('btnKeep');
     if (keepWake) { try { keepWake.release(); } catch (e) {} keepWake = null; b.classList.remove('on'); b.textContent = 'Keep screen on'; return; }
@@ -684,7 +837,7 @@ a=extmap-allow-mixed`)!==-1){const s=i.sdp.split(`
   $('btnEnd').addEventListener('click', () => { pl('End tapped'); finish('Call ended'); });
   window.addEventListener('pagehide', () => { if (phase !== 'idle') { pl('page closed'); finish('Call ended'); } });
 
-  window.__caller = { phase: () => phase, myNum: () => myNum, ready: () => !!(home && home.open) };
+  window.__caller = { phase: () => phase, myNum: () => myNum, setMyNum: setMyNum, ready: () => !!(home && home.open) };
   startHome();
 }
 </script>
