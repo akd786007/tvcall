@@ -412,6 +412,12 @@ a=extmap-allow-mixed`)!==-1){const s=i.sdp.split(`
   // opened by tapping a call alert: answer the call as soon as it comes in
   let autoAnswerUntil = 0;
   function answerHint() {
+    if (phase === 'incoming' && conn && conn.open) { // already ringing in the background: answer now
+      clearAlertNotes();
+      pl('answered from the call alert');
+      acceptIncoming();
+      return;
+    }
     autoAnswerUntil = Date.now() + 70000;
     clearAlertNotes();
     setTimeout(() => { if (phase === 'idle') setRecv('wait', 'Your TV is calling. Connecting…'); }, 0);
@@ -591,6 +597,7 @@ a=extmap-allow-mixed`)!==-1){const s=i.sdp.split(`
         try { navigator.vibrate && navigator.vibrate([400, 200, 400]); } catch (e) {}
       };
       beep();
+      clearInterval(ringIv);
       ringIv = setInterval(beep, 3000);
     } catch (e) {}
   }
@@ -626,8 +633,10 @@ a=extmap-allow-mixed`)!==-1){const s=i.sdp.split(`
     iceLog(c.peerConnection, 'link');
     const show = () => {
       if (conn !== c || phase !== 'incoming') return;
-      pl('link open, ringing');
-      try { c.send({ t: 'ringing' }); } catch (e) {}
+      const bg = document.visibilityState === 'hidden';
+      pl('link open, ringing' + (bg ? ' (page in the background)' : ''));
+      try { c.send({ t: 'ringing', bg: bg }); } catch (e) {}
+      if (bg) localRingNote(inInfo.name);
       $('ringName').textContent = inInfo.name;
       clearAlertNotes();
       if (Date.now() < autoAnswerUntil) { // the call alert was tapped: that was the answer
@@ -642,6 +651,20 @@ a=extmap-allow-mixed`)!==-1){const s=i.sdp.split(`
     if (c.open) show(); else c.on('open', show);
     later(() => { if (phase === 'incoming' && conn === c) finish('Missed call from ' + inInfo.name, false); }, 50000);
   }
+  // the page can't make sound in the background: show the call alert ourselves too (the TV repeats it)
+  function localRingNote(name) {
+    try {
+      if (!swReg || !window.Notification || Notification.permission !== 'granted') return;
+      swReg.showNotification('📞 ' + name + ' is calling', { body: 'Tap to answer the video call.', tag: 'tvcall-ring-local', requireInteraction: true, icon: 'icon-192.png', data: { kind: 'call', t: Date.now() } }).catch(() => {});
+    } catch (e) {}
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (phase !== 'incoming' || !conn || !conn.open) return;
+    const bg = document.visibilityState === 'hidden';
+    pl(bg ? 'page went to the background' : 'page is open again');
+    try { conn.send({ t: 'ringing', bg: bg }); } catch (e) {}
+    if (!bg) { clearAlertNotes(); ringOn(); }
+  });
   async function acceptIncoming() {
     if (phase !== 'incoming') return;
     ringOff();
