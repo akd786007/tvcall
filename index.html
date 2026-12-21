@@ -122,6 +122,11 @@ input:focus{border-color:var(--focus)}
 #self{position:absolute;right:14px;bottom:calc(118px + env(safe-area-inset-bottom));width:28vw;max-width:170px;aspect-ratio:3/4;object-fit:cover;border-radius:12px;border:2px solid rgba(255,255,255,.85);background:#18222d;z-index:2;transform:scaleX(-1)}
 #self.back{transform:none}
 #self.big{inset:0;width:100%;height:100%;max-width:none;border:0;border-radius:0;opacity:.55;aspect-ratio:auto}
+/* your own picture: drag it to any corner; it stays in that corner next time */
+#self:not(.big){touch-action:none;cursor:grab;transition:left .2s ease-out,top .2s ease-out,right .2s ease-out,bottom .2s ease-out;box-shadow:0 4px 18px rgba(0,0,0,.45)}
+#self.dragging{transition:none;opacity:.9}
+#self.c-tl:not(.big),#self.c-tr:not(.big){top:calc(max(12px,env(safe-area-inset-top)) + 52px);bottom:auto}
+#self.c-tl:not(.big),#self.c-bl:not(.big){left:14px;right:auto}
 .note{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;z-index:3;pointer-events:none}
 .note b{font-size:28px;line-height:1.2}
 .note span{color:#d7e1ea;margin-top:8px;max-width:340px}
@@ -295,8 +300,13 @@ a=extmap-allow-mixed`)!==-1){const s=i.sdp.split(`
   }
   function sendState() { send({ t: 'state', mic: micOn, cam: camOn && !!(local && local.getVideoTracks().length) }); }
   function send(msg) { try { if (conn && conn.open) conn.send(msg); } catch (e) {} }
+  // the relay for calls that can't connect directly (PeerJS's own relay servers were shut down)
+  const ICE = [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: ['turn:free.expressturn.com:3478', 'turn:free.expressturn.com:3478?transport=tcp'], username: '000000002113324827', credential: 'EAlEUMCVSHAB4r5zhUVPdcyy7BE=' }
+  ];
   function peerOptions() {
-    const o = { debug: CFG.debug || 0 };
+    const o = { debug: CFG.debug || 0, config: { iceServers: ICE } };
     if (CFG.host) Object.assign(o, { host: CFG.host, port: CFG.port, path: CFG.path || '/', secure: !!CFG.secure });
     if (CFG.iceServers) o.config = { iceServers: CFG.iceServers };
     return o;
@@ -771,6 +781,54 @@ a=extmap-allow-mixed`)!==-1){const s=i.sdp.split(`
       later(() => { if (phase === 'connecting') finish("The video couldn't connect. Try again, or try on Wi-Fi."); }, 30000);
     }
   }
+
+  // your own picture can be dragged to any of the four corners
+  let selfCorner = 'c-br';
+  try { selfCorner = localStorage.getItem('tvcall.selfCorner') || 'c-br'; } catch (e) {}
+  function placeSelf(c) {
+    const el = $('self');
+    el.classList.remove('c-tl', 'c-tr', 'c-bl', 'c-br');
+    el.classList.add(c);
+    selfCorner = c;
+  }
+  placeSelf(selfCorner);
+  (function () {
+    const el = $('self');
+    let drag = null;
+    el.addEventListener('pointerdown', ev => {
+      if (el.classList.contains('big')) return;
+      const r = el.getBoundingClientRect();
+      drag = { id: ev.pointerId, dx: ev.clientX - r.left, dy: ev.clientY - r.top, w: r.width, h: r.height, moved: false, x0: ev.clientX, y0: ev.clientY };
+      try { el.setPointerCapture(ev.pointerId); } catch (e) {}
+      ev.preventDefault();
+    });
+    el.addEventListener('pointermove', ev => {
+      if (!drag || ev.pointerId !== drag.id) return;
+      if (!drag.moved && Math.abs(ev.clientX - drag.x0) + Math.abs(ev.clientY - drag.y0) < 6) return;
+      if (!drag.moved) {
+        drag.moved = true;
+        el.classList.add('dragging');
+        el.classList.remove('c-tl', 'c-tr', 'c-bl', 'c-br');
+      }
+      const x = Math.max(4, Math.min(innerWidth - drag.w - 4, ev.clientX - drag.dx));
+      const y = Math.max(4, Math.min(innerHeight - drag.h - 4, ev.clientY - drag.dy));
+      el.style.left = x + 'px'; el.style.top = y + 'px'; el.style.right = 'auto'; el.style.bottom = 'auto';
+    });
+    const end = ev => {
+      if (!drag || ev.pointerId !== drag.id) return;
+      const moved = drag.moved;
+      drag = null;
+      if (!moved) return;
+      const r = el.getBoundingClientRect();
+      const left = r.left + r.width / 2 < innerWidth / 2, top = r.top + r.height / 2 < innerHeight / 2;
+      el.classList.remove('dragging');
+      el.style.left = el.style.top = el.style.right = el.style.bottom = '';
+      placeSelf((top ? 'c-t' : 'c-b') + (left ? 'l' : 'r'));
+      try { localStorage.setItem('tvcall.selfCorner', selfCorner); } catch (e) {}
+    };
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
+  })();
 
   function enterCall(title, text) {
     if (phase === 'call' || phase === 'idle') return;
