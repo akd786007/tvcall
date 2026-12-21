@@ -303,7 +303,8 @@ a=extmap-allow-mixed`)!==-1){const s=i.sdp.split(`
   // the relay for calls that can't connect directly (PeerJS's own relay servers were shut down)
   const ICE = [
     { urls: 'stun:stun.l.google.com:19302' },
-    { urls: ['turn:free.expressturn.com:3478', 'turn:free.expressturn.com:3478?transport=tcp'], username: '000000002113324827', credential: 'EAlEUMCVSHAB4r5zhUVPdcyy7BE=' }
+    { urls: ['turn:free.expressturn.com:3478', 'turn:free.expressturn.com:3478?transport=tcp'], username: '000000002113324827', credential: 'EAlEUMCVSHAB4r5zhUVPdcyy7BE=' },
+    { urls: ['turn:global.relay.metered.ca:80', 'turn:global.relay.metered.ca:80?transport=tcp', 'turn:global.relay.metered.ca:443', 'turns:global.relay.metered.ca:443?transport=tcp'], username: '926bc45cc18a7bf91345a956', credential: 'jGOv7yAxCUxhkLl1' }
   ];
   function peerOptions() {
     const o = { debug: CFG.debug || 0, config: { iceServers: ICE } };
