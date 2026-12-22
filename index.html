@@ -56,6 +56,10 @@ input:focus{border-color:var(--focus)}
 .numrow input{flex:1;min-width:0;font-size:24px;letter-spacing:3px;font-variant-numeric:tabular-nums;font-weight:700;padding:10px 12px}
 .numrow .plain{margin-top:0}
 .numok{color:#bff0cf}.numbad{color:#ffd7da}
+.ringrow{display:flex;gap:8px;margin-top:14px;align-items:center;flex-wrap:wrap}
+.ringrow label{color:var(--mute);margin-right:auto}
+.ringrow select{font:inherit;font-weight:600;background:var(--bg);color:var(--ink);border:2px solid var(--line);border-radius:10px;padding:8px 10px}
+.ringrow .plain{margin-top:0}
 .steps{margin:30px 0 0;padding:18px 18px 4px;border-radius:14px;background:var(--panel)}
 .steps b{display:block;margin-bottom:8px}
 .steps ol{margin:0;padding-left:20px;color:var(--mute)}
@@ -95,6 +99,17 @@ input:focus{border-color:var(--focus)}
       <button type="button" id="btnMyNum" class="plain">Change my number</button>
       <button type="button" id="btnAlerts" class="plain">Turn on call alerts</button>
       <p class="small" id="alertsNote">Get a notification when the TV calls, even with this page closed.</p>
+      <div class="ringrow">
+        <label for="ringSel">Ringtone</label>
+        <select id="ringSel">
+          <option value="classic">Classic</option>
+          <option value="seatbelt">Fasten seatbelt</option>
+          <option value="chime">Chime</option>
+          <option value="oldphone">Old phone</option>
+        </select>
+        <button type="button" id="btnRingTry" class="plain">Play</button>
+      </div>
+      <p class="small">Rings when the TV calls and this page is open. A call alert on a closed page uses the phone's own notification sound.</p>
       <form id="myNumForm" class="hidden" autocomplete="off">
         <div class="numrow">
           <input id="myNumIn" inputmode="numeric" maxlength="9" placeholder="8 digits" aria-label="Your new 8-digit number">
@@ -111,7 +126,7 @@ input:focus{border-color:var(--focus)}
         <li>Tap the share or menu button and choose <i>Add to Home screen</i> to keep this page one tap away.</li>
       </ol>
     </div>
-    <p class="ver">Page version 1.1.1</p>
+    <p class="ver">Page version 1.2.0</p>
   </div>
 </section>
 
@@ -591,28 +606,73 @@ a=extmap-allow-mixed`)!==-1){const s=i.sdp.split(`
     return true;
   }
 
+  // ----- ringtones -----
+  // each tone: how often it repeats while ringing, and either notes to play or a sound file
+  const TONES = {
+    classic: { every: 3000, notes: [[784, 0, .3], [988, .32, .45], [784, .9, .3], [988, 1.22, .45]], wave: 'sine' },
+    seatbelt: { every: 5200, file: 'ring-seatbelt.mp3' },
+    chime: { every: 3200, notes: [[1047, 0, .7], [1319, .28, .7], [1568, .56, 1.1]], wave: 'triangle' },
+    oldphone: { every: 3600, notes: (() => { const n = []; [0, 1.25].forEach(b => { for (let i = 0; i < 18; i++) n.push([i % 2 ? 1250 : 1050, b + i * 0.05, 0.05]); }); return n; })(), wave: 'square', vol: 0.12 }
+  };
+  let ringTone = store('tvcall.ringtone');
+  if (!TONES[ringTone]) ringTone = 'classic';
+  const toneBufs = {};
+  let toneNodes = [];
+  window.__ring = { tone: ringTone, plays: 0, file: 0 };
+  function audioCtx() {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    if (actx.state === 'suspended') { try { actx.resume(); } catch (e) {} }
+    return actx;
+  }
+  function loadTone(k) {
+    const d = TONES[k];
+    if (!d || !d.file || toneBufs[k]) return;
+    toneBufs[k] = 'loading';
+    fetch(d.file).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
+      .then(b => new Promise((res, rej) => audioCtx().decodeAudioData(b, res, rej)))
+      .then(buf => { toneBufs[k] = buf; })
+      .catch(() => { delete toneBufs[k]; });
+  }
+  function stopTone() { toneNodes.forEach(n => { try { n.stop(); } catch (e) {} }); toneNodes = []; }
+  function playTone(k) {
+    const ctx = audioCtx(), d = TONES[k] || TONES.classic, t = ctx.currentTime + 0.02;
+    window.__ring.tone = k; window.__ring.plays++;
+    if (d.file) {
+      const buf = toneBufs[k];
+      if (buf && buf !== 'loading') {
+        const src = ctx.createBufferSource(), g = ctx.createGain();
+        src.buffer = buf; g.gain.value = 1; src.connect(g); g.connect(ctx.destination); src.start(t);
+        toneNodes.push(src); window.__ring.file++;
+        return;
+      }
+      loadTone(k);
+      return playTone('classic'); // the sound file is still loading: ring the classic way this time
+    }
+    d.notes.forEach(([f, at, len]) => {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = d.wave; o.frequency.value = f; g.gain.setValueAtTime(0.0001, t + at);
+      g.gain.exponentialRampToValueAtTime(d.vol || 0.4, t + at + Math.min(0.03, len / 3));
+      g.gain.exponentialRampToValueAtTime(0.0001, t + at + len);
+      o.connect(g); g.connect(ctx.destination); o.start(t + at); o.stop(t + at + len + 0.05);
+      toneNodes.push(o);
+    });
+  }
+  loadTone(ringTone);
+
   // ----- the TV is calling this phone -----
   function ringOn() {
     try {
-      actx = actx || new (window.AudioContext || window.webkitAudioContext)();
-      if (actx.state === 'suspended') actx.resume();
       const beep = () => {
-        const t = actx.currentTime + 0.02;
-        [[784, 0, .3], [988, .32, .45], [784, .9, .3], [988, 1.22, .45]].forEach(([f, at, len]) => {
-          const o = actx.createOscillator(), g = actx.createGain();
-          o.frequency.value = f; g.gain.setValueAtTime(0.0001, t + at);
-          g.gain.exponentialRampToValueAtTime(0.4, t + at + 0.03);
-          g.gain.exponentialRampToValueAtTime(0.0001, t + at + len);
-          o.connect(g); g.connect(actx.destination); o.start(t + at); o.stop(t + at + len + 0.05);
-        });
+        playTone(ringTone);
         try { navigator.vibrate && navigator.vibrate([400, 200, 400]); } catch (e) {}
       };
+      stopTry();
       beep();
       clearInterval(ringIv);
-      ringIv = setInterval(beep, 3000);
+      ringIv = setInterval(beep, (TONES[ringTone] || TONES.classic).every);
     } catch (e) {}
   }
-  function ringOff() { clearInterval(ringIv); ringIv = null; try { navigator.vibrate && navigator.vibrate(0); } catch (e) {} }
+  function ringOff() { clearInterval(ringIv); ringIv = null; stopTone(); try { navigator.vibrate && navigator.vibrate(0); } catch (e) {} }
 
   function onIncoming(c) {
     // the TV tries again while this phone wakes up: take the newest try instead of answering busy
@@ -696,6 +756,28 @@ a=extmap-allow-mixed`)!==-1){const s=i.sdp.split(`
     send({ t: 'decline' });
     finish('', false);
   }
+  // ringtone picker: choosing one plays it once; Play / Stop to hear it again
+  let tryTimer = null;
+  function stopTry() { clearTimeout(tryTimer); tryTimer = null; if (!ringIv) stopTone(); $('btnRingTry').textContent = 'Play'; $('btnRingTry').classList.remove('on'); }
+  function tryTone() {
+    stopTry(); stopTone();
+    playTone(ringTone);
+    $('btnRingTry').textContent = 'Stop'; $('btnRingTry').classList.add('on');
+    tryTimer = setTimeout(stopTry, TONES[ringTone].file ? 4200 : 2400);
+  }
+  $('ringSel').value = ringTone;
+  $('ringSel').addEventListener('change', () => {
+    ringTone = TONES[$('ringSel').value] ? $('ringSel').value : 'classic';
+    store('tvcall.ringtone', ringTone);
+    window.__ring.tone = ringTone;
+    pl('ringtone: ' + ringTone);
+    loadTone(ringTone);
+    if (TONES[ringTone].file && toneBufs[ringTone] === 'loading') {
+      // wait for the sound file before playing it once
+      let n = 0; const w = setInterval(() => { if (toneBufs[ringTone] !== 'loading' || ++n > 30) { clearInterval(w); tryTone(); } }, 100);
+    } else tryTone();
+  });
+  $('btnRingTry').addEventListener('click', () => { if (tryTimer) stopTry(); else tryTone(); });
   $('btnAccept').addEventListener('click', acceptIncoming);
   $('btnDecline').addEventListener('click', declineIncoming);
   $('btnAlerts').addEventListener('click', () => {
