@@ -126,7 +126,7 @@ input:focus{border-color:var(--focus)}
         <li>Tap the share or menu button and choose <i>Add to Home screen</i> to keep this page one tap away.</li>
       </ol>
     </div>
-    <p class="ver">Page version 1.2.0</p>
+    <p class="ver">Page version 1.3.0</p>
   </div>
 </section>
 
@@ -321,8 +321,24 @@ a=extmap-allow-mixed`)!==-1){const s=i.sdp.split(`
     { urls: ['turn:free.expressturn.com:3478', 'turn:free.expressturn.com:3478?transport=tcp'], username: '000000002113324827', credential: 'EAlEUMCVSHAB4r5zhUVPdcyy7BE=' },
     { urls: ['turn:global.relay.metered.ca:80', 'turn:global.relay.metered.ca:80?transport=tcp', 'turn:global.relay.metered.ca:443', 'turns:global.relay.metered.ca:443?transport=tcp'], username: '926bc45cc18a7bf91345a956', credential: 'jGOv7yAxCUxhkLl1' }
   ];
+  // call servers: our own first (always on), PeerJS's free one as the backup. The page moves to the
+  // other one by itself when one stops answering, and comes back to the first one later.
+  const BACKUP_HOST = 'tvcall-signal.adil-aitamadsteel.workers.dev';
+  const SERVERS = (CFG.backupTest ? [CFG.backupTest] : BACKUP_HOST && BACKUP_HOST.indexOf('__') !== 0 ? [{ host: BACKUP_HOST, port: 443, path: '/', secure: true }] : []).concat([CFG.fallbackTest || {}]);
+  let srvIdx = 0, srvFails = 0, srvSince = 0;
+  function srvFailed(why) {
+    if (SERVERS.length < 2) return false;
+    if (++srvFails < 2) return false;
+    srvFails = 0;
+    srvIdx = (srvIdx + 1) % SERVERS.length;
+    srvSince = Date.now();
+    pl('call server: moving to ' + (SERVERS[srvIdx].host || 'peerjs cloud') + ' (' + why + ')');
+    return true;
+  }
   function peerOptions() {
+    if (srvIdx > 0 && srvSince && Date.now() - srvSince > 10 * 60e3) { srvIdx = 0; srvSince = 0; } // try the first one again
     const o = { debug: CFG.debug || 0, config: { iceServers: ICE } };
+    Object.assign(o, SERVERS[srvIdx] || {});
     if (CFG.host) Object.assign(o, { host: CFG.host, port: CFG.port, path: CFG.path || '/', secure: !!CFG.secure });
     if (CFG.iceServers) o.config = { iceServers: CFG.iceServers };
     return o;
@@ -462,6 +478,20 @@ a=extmap-allow-mixed`)!==-1){const s=i.sdp.split(`
     const t = err && err.type;
     pl('server error ' + errType(err));
     if (t === 'peer-unavailable') {
+      if (phase === 'dialing' && !reachedTv && SERVERS.length > 1 && !callError.otherTried) {
+        // the TV may be on the other call server: look for it there
+        callError.otherTried = true;
+        srvFails = 1; srvFailed('TV not found'); 
+        try { if (peer) peer.destroy(); } catch (e) {}
+        if (home) { try { home.destroy(); } catch (e) {} home = null; }
+        pl('looking for the TV on the other call server');
+        callPeer().then(p2 => {
+          if (phase !== 'dialing') return;
+          if (!p2) { finish('No connection to the call server. Check your internet and try again.'); return; }
+          peer = p2; dialAttempt = 0; connectToTv();
+        });
+        return true;
+      }
       if (phase === 'dialing' && !(reachedTv && tryAgain('the TV is restarting'))) {
         finish('The TV is not reachable. Check the number and make sure the TV Call app is open on the TV.');
       }
@@ -495,7 +525,8 @@ a=extmap-allow-mixed`)!==-1){const s=i.sdp.split(`
       const t = err && err.type;
       if (t === 'unavailable-id') { setRecv('bad', 'This number is open in another tab or window'); homeRetry(8000); return; }
       if (!callError(err) && (t === 'network' || t === 'server-error' || t === 'socket-error' || t === 'socket-closed')) {
-        setRecv('bad', 'No connection. Retrying…'); homeRetry(4000);
+        setRecv('bad', 'No connection. Retrying…');
+        if (srvFailed(t)) { homeTries = 0; homeRetry(300); } else homeRetry(4000);
       }
     });
   }
@@ -517,11 +548,23 @@ a=extmap-allow-mixed`)!==-1){const s=i.sdp.split(`
         if (home && home.open) { clearInterval(iv); res(home); return; }
         if (Date.now() - t0 < 6000) return;
         clearInterval(iv);
-        const tp = new Peer(peerOptions());
-        tempPeer = tp;
-        tp.on('error', err => { if (tp === tempPeer) callError(err); });
-        const t1 = setTimeout(() => res(null), 8000);
-        tp.on('open', () => { clearTimeout(t1); res(tp); });
+        const tryServer = (left) => {
+          const tp = new Peer(peerOptions());
+          tempPeer = tp;
+          let done = false;
+          const t1 = setTimeout(() => { if (done) return; done = true; try { tp.destroy(); } catch (e) {} srvFails = 1; if (left > 0 && srvFailed('no answer')) tryServer(left - 1); else res(null); }, 8000);
+          tp.on('error', err => {
+            if (tp !== tempPeer || done) return;
+            const t = err && err.type;
+            if (left > 0 && SERVERS.length > 1 && (t === 'network' || t === 'server-error' || t === 'socket-error' || t === 'socket-closed')) {
+              done = true; clearTimeout(t1); try { tp.destroy(); } catch (e) {}
+              srvFails = 1; srvFailed(t); tryServer(left - 1); return;
+            }
+            callError(err);
+          });
+          tp.on('open', () => { if (done) return; done = true; clearTimeout(t1); srvFails = 0; res(tp); });
+        };
+        tryServer(1);
       }, 200);
     });
   }
@@ -553,7 +596,7 @@ a=extmap-allow-mixed`)!==-1){const s=i.sdp.split(`
       return;
     }
     $('btnCall').disabled = false;
-    plog = []; t0 = Date.now();
+    plog = []; t0 = Date.now(); callError.otherTried = false;
     pl('calling ' + n + ' (my cam ' + local.getVideoTracks().length + ', mic ' + local.getAudioTracks().length + ')');
     tvId = ID_PREFIX + n;
     callView('Calling the TV…', 'Connecting', true);
