@@ -1,0 +1,108 @@
+/* Written for the Chromium 76 engine in 2021 Samsung TVs: no flex gap, inset, clamp or aspect-ratio. */
+html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: #11151c; color: #f4f6f8;
+  font-family: "SamsungOne", "Samsung Sans", Roboto, "Segoe UI", Arial, sans-serif; }
+* { box-sizing: border-box; }
+.hidden { display: none !important; }
+
+.screen { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; display: none; }
+.screen.active { display: block; }
+.overlay { background: rgba(8, 11, 16, .94); z-index: 20; }
+
+/* Home */
+.top { height: 120px; padding: 0 96px; display: flex; align-items: center; justify-content: space-between; }
+.brand { font-size: 40px; font-weight: 700; }
+.status { font-size: 28px; color: #c9d1db; display: flex; align-items: center; }
+.dot { width: 18px; height: 18px; border-radius: 50%; margin-right: 14px; background: #9aa4b2; }
+.dot.ok { background: #1fa855; } .dot.wait { background: #f0b429; } .dot.bad { background: #e0393e; }
+
+.home-grid { display: flex; align-items: flex-start; padding: 70px 96px 0; }
+.preview-box { position: relative; width: 960px; height: 540px; background: #1a2029; border-radius: 20px; overflow: hidden; flex: none; }
+.preview-box video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); background: #1a2029; }
+.cam-msg { position: absolute; left: 0; top: 0; right: 0; bottom: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  text-align: center; padding: 24px 36px 84px; font-size: 24px; line-height: 1.35; color: #c9d1db; background: #1a2029; }
+.diag { margin: 14px 0 0; width: 100%; text-align: left; font: 16px/1.3 "DejaVu Sans Mono", Menlo, monospace; color: #f0c419;
+  white-space: pre-wrap; word-break: break-all; max-height: 380px; overflow: hidden; background: #11151c; border-radius: 10px; padding: 14px 18px; }
+.ver { font-size: 22px; font-weight: 400; color: #9aa4b2; margin-left: 10px; }
+.devs { position: absolute; left: 24px; bottom: 24px; display: flex; }
+.dev { font-size: 24px; padding: 10px 20px; border-radius: 999px; background: rgba(0,0,0,.6); margin-right: 12px; }
+.dev::before { content: ""; display: inline-block; width: 14px; height: 14px; border-radius: 50%; margin-right: 10px; background: #9aa4b2; vertical-align: 1px; }
+.dev.on::before { background: #1fa855; } .dev.off::before { background: #e0393e; }
+
+.info { margin-left: 80px; flex: 1; padding-top: 20px; }
+.label { font-size: 30px; color: #9aa4b2; }
+.number { font-size: 116px; font-weight: 700; letter-spacing: 4px; white-space: nowrap; line-height: 1.1; margin: 8px 0 24px; font-variant-numeric: tabular-nums; }
+.hint { font-size: 30px; line-height: 1.45; color: #c9d1db; margin: 0 0 44px; max-width: 640px; }
+
+.btns { display: flex; }
+.btn { font: inherit; font-size: 30px; font-weight: 600; color: #f4f6f8; background: #252d39; border: 6px solid transparent;
+  border-radius: 16px; padding: 18px 40px; margin-right: 24px; outline: none; display: flex; align-items: center; }
+.btn.focused { border-color: #ffd24a; background: #323c4b; }
+
+.keys { margin-top: 56px; display: flex; flex-wrap: wrap; }
+.key { font-size: 24px; color: #9aa4b2; margin: 0 32px 14px 0; display: flex; align-items: center; }
+.k { display: inline-block; width: 26px; height: 18px; border-radius: 5px; margin-right: 10px; vertical-align: -2px; }
+.k.red { background: #e0393e; } .k.green { background: #1fa855; } .k.yellow { background: #f0c419; } .k.blue { background: #2f7de1; }
+
+/* Incoming */
+.overlay.active { display: flex; align-items: center; justify-content: center; }
+.ring-card { text-align: center; position: relative; }
+.pulse { width: 220px; height: 220px; border-radius: 50%; margin: 0 auto 48px; background: #1fa855; animation: pulse 1.4s ease-out infinite; }
+@keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(31,168,85,.7); } 100% { box-shadow: 0 0 0 80px rgba(31,168,85,0); } }
+.ring-label { font-size: 36px; color: #c9d1db; }
+.caller { font-size: 96px; font-weight: 700; margin: 12px 0 64px; max-width: 1500px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ring-card .btns { justify-content: center; }
+.btn.big { font-size: 40px; padding: 28px 80px; margin: 0 24px; }
+.btn.answer { background: #1fa855; } .btn.decline { background: #e0393e; }
+.btn.answer.focused, .btn.decline.focused { border-color: #ffd24a; filter: brightness(1.12); }
+.ring-hint { font-size: 28px; color: #9aa4b2; margin-top: 56px; }
+.ring-hint .k { margin: 0 6px 0 4px; }
+.ring-auto { font-size: 30px; color: #7ee2a8; margin-top: 40px; }
+
+/* In call */
+#call { background: #000; }
+#remote { width: 1920px; height: 1080px; object-fit: contain; background: #000; }
+.remote-note { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; display: flex; align-items: center; justify-content: center;
+  font-size: 44px; color: #c9d1db; background: #0b0e13; }
+.pip { position: absolute; right: 56px; bottom: 56px; width: 480px; height: 270px; object-fit: cover; transform: scaleX(-1);
+  border-radius: 16px; border: 4px solid rgba(255,255,255,.85); background: #1a2029; z-index: 3; }
+.pip.off { opacity: .25; }
+.call-top { position: absolute; left: 56px; top: 44px; font-size: 32px; display: flex; align-items: center; z-index: 3;
+  background: rgba(0,0,0,.55); padding: 14px 28px; border-radius: 999px; }
+.who { font-weight: 700; margin-right: 24px; max-width: 900px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.time { color: #c9d1db; font-variant-numeric: tabular-nums; }
+.flags { color: #f0b429; margin-left: 24px; }
+.flags:empty { display: none; }
+.bar { position: absolute; left: 0; bottom: 56px; width: 1920px; display: flex; justify-content: center; z-index: 4; transition: opacity .3s; }
+.bar.faded { opacity: 0; }
+.btn.ctl { background: rgba(37,45,57,.92); margin: 0 14px; }
+.btn.ctl .k { margin-right: 16px; }
+.btn.ctl.on { background: #f0c419; color: #11151c; }
+.btn.end { background: #e0393e; }
+.btn.end .k { box-shadow: 0 0 0 3px #fff; }
+
+.toast { position: absolute; left: 50%; top: 56px; transform: translateX(-50%); z-index: 50; font-size: 32px; padding: 20px 44px;
+  border-radius: 16px; background: #f4f6f8; color: #11151c; font-weight: 600; max-width: 1500px; text-align: center; }
+.calllog { margin: 24px 0 0; max-height: 250px; max-width: 640px; font-size: 15px; }
+
+/* Call a phone */
+.btn.primary { background: #1fa855; }
+.btn.primary.focused { background: #23bd60; }
+#dial { background: #0b0e13; }
+.dial-card { display: flex; width: 1640px; }
+.dial-left { width: 760px; margin-right: 80px; }
+.dial-right { flex: 1; }
+.dial-title { font-size: 56px; font-weight: 700; margin-bottom: 28px; }
+.recent { display: block; }
+.btn.contact { width: 100%; margin: 0 0 16px; justify-content: space-between; font-size: 34px; padding: 20px 32px; }
+.btn.contact small { font-size: 26px; color: #9aa4b2; font-weight: 400; margin-left: 24px; }
+.muted { color: #9aa4b2; font-size: 28px; line-height: 1.4; }
+.muted.small { font-size: 24px; margin-top: 24px; }
+.dialnum { font-size: 84px; font-weight: 700; letter-spacing: 4px; height: 110px; margin: 4px 0 24px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dialnum .ph { color: #3b4655; }
+.pad { display: grid; grid-template-columns: 180px 180px 180px; grid-gap: 18px; }
+.btn.key-btn { margin: 0; justify-content: center; font-size: 40px; padding: 18px 0; }
+.btn.key-btn[data-k="del"] { font-size: 28px; }
+.btn.key-btn[data-k="call"] { font-size: 32px; }
+/* home: four buttons fit beside the camera picture */
+.btns[data-nav="home"] { flex-wrap: wrap; }
+.btns[data-nav="home"] .btn { padding: 18px 28px; margin: 0 16px 16px 0; }
